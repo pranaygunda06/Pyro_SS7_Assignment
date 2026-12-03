@@ -1,0 +1,79 @@
+CREATE TABLE OTA_REPORT (
+    TIMSI       VARCHAR(20)  NOT NULL,
+    MSG_SEQ     INT          NOT NULL,
+    CDT         DATETIME     NOT NULL,
+    MDT         DATETIME     NULL,
+    DLR_STATUS  VARCHAR(10)  NULL,
+    PRIMARY KEY (TIMSI, MSG_SEQ)
+);
+
+INSERT INTO OTA_REPORT (TIMSI, MSG_SEQ, CDT, MDT, DLR_STATUS) VALUES
+('001010000000001', 1, '2026-11-01 10:00:00', '2026-11-01 10:00:40', 'DELIVERED'),
+('001010000000001', 2, '2026-11-01 10:00:05', '2026-11-01 10:01:30', 'DELIVERED'),
+('001010000000002', 1, '2026-11-01 10:02:00', '2026-11-01 10:04:10', 'DELIVERED'),
+('001010000000002', 2, '2026-11-01 10:02:10', '2026-11-01 10:06:20', 'DELIVERED'),
+('001010000000003', 1, '2026-11-01 10:05:00', '2026-11-01 10:07:00', 'DELIVERED'),
+('001010000000003', 2, '2026-11-01 10:05:30', '2026-11-01 10:12:45', 'DELIVERED'),
+('001010000000004', 1, '2026-11-01 10:10:00', '2026-11-01 10:22:10', 'DELIVERED'),
+('001010000000005', 1, '2026-11-01 10:15:00', '2026-11-01 10:20:00', 'DELIVERED'),
+('001010000000005', 2, '2026-11-01 10:15:20', '2026-11-01 10:48:30', 'DELIVERED'),
+('001010000000006', 1, '2026-11-01 10:20:00', '2026-11-01 12:05:00', 'DELIVERED'),
+('001010000000007', 1, '2026-11-01 10:30:00', '2026-11-01 10:33:00', 'DELIVERED'),
+('001010000000008', 1, '2026-11-01 10:40:00', NULL,               'FAILED');
+
+-- Q9 delivery time per TIMSI
+SELECT
+    TIMSI,
+    TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT)) AS delivery_seconds,
+    ROUND(TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT)) / 60.0, 2) AS delivery_minutes
+FROM OTA_REPORT
+WHERE DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL
+GROUP BY TIMSI
+ORDER BY TIMSI;
+
+-- Q10 slot distribution
+WITH per_timsi AS (
+    SELECT
+        TIMSI,
+        TIMESTAMPDIFF(SECOND, MIN(CDT), MAX(MDT)) / 60.0 AS mins
+    FROM OTA_REPORT
+    WHERE DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL
+    GROUP BY TIMSI
+),
+slotted AS (
+    SELECT
+        CASE
+            WHEN mins <= 5  THEN '0-5 min'
+            WHEN mins <= 10 THEN '5-10 min'
+            WHEN mins <= 15 THEN '10-15 min'
+            WHEN mins <= 60 THEN '15-60 min'
+            ELSE 'over 60 min'
+        END AS slot,
+        TIMSI
+    FROM per_timsi
+),
+counts AS (
+    SELECT slot, COUNT(*) AS cnt
+    FROM slotted
+    GROUP BY slot
+),
+total AS (SELECT SUM(cnt) AS tot FROM counts)
+SELECT
+    c.slot,
+    c.cnt AS num_timsis,
+    ROUND(100.0 * c.cnt / t.tot, 1) AS pct,
+    ROUND(100.0 * SUM(c.cnt) OVER (ORDER BY
+        FIELD(c.slot, '0-5 min','5-10 min','10-15 min','15-60 min','over 60 min')
+    ) / t.tot, 1) AS cumulative_pct
+FROM counts c
+CROSS JOIN total t
+ORDER BY FIELD(c.slot, '0-5 min','5-10 min','10-15 min','15-60 min','over 60 min');
+
+-- Q11 never delivered
+SELECT DISTINCT TIMSI
+FROM OTA_REPORT
+WHERE TIMSI NOT IN (
+    SELECT TIMSI
+    FROM OTA_REPORT
+    WHERE DLR_STATUS = 'DELIVERED' AND MDT IS NOT NULL
+);
